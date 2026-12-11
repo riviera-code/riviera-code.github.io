@@ -58,7 +58,7 @@
 </main>
 
 <footer class="dock" id="dock">
-  <span class="hint" id="hint">Tocca una proposta per sceglierla</span>
+  <span class="hint" id="hint">Tocca fino a 3 proposte</span>
   <button class="vote" id="btn" disabled>Conferma il voto</button>
 </footer>
 
@@ -75,7 +75,7 @@ const KEY = "voto-tumiati-romana";                     // memoria locale "ho gi�
 const ids = Array.from({length:N},(_,i)=>String(i+1).padStart(2,"0"));
 const $ = s=>document.querySelector(s);
 const grid=$("#grid"), info=$("#info"), btn=$("#btn"), hint=$("#hint"), dock=$("#dock");
-let selected=null;
+const MAX=3; let selected=[];
 
 // ordine casuale ma stabile per dispositivo (nessuna proposta avvantaggiata dalla posizione)
 function seeded(seed){let s=seed;return()=>(s=(s*1664525+1013904223)>>>0)/4294967296}
@@ -85,7 +85,7 @@ const rnd=seeded(seed), order=[...ids];
 for(let i=order.length-1;i>0;i--){const j=Math.floor(rnd()*(i+1));[order[i],order[j]]=[order[j],order[i]]}
 
 const cookieVoted = ()=>document.cookie.split("; ").find(c=>c.startsWith(KEY+"="));
-const myVote = ()=>localStorage.getItem(KEY) || (cookieVoted()||"").split("=")[1] || null;
+const myVote = ()=>{const v=localStorage.getItem(KEY) || (cookieVoted()||"").split("=")[1]; return v?v.split("-"):null};
 
 if(location.hash==="#risultati") showResults(); else init();
 
@@ -98,27 +98,32 @@ function init(){
       <div class="bar"><span>Proposta ${+id}</span><button class="zoom" data-z="${id}">Ingrandisci</button></div>
     </div>`).join("");
   if(v){ lock(v); return; }
-  info.innerHTML = "Sono in gara <b>"+N+" proposte</b>. Tocca quella che preferisci (puoi ingrandirle), poi premi <b>Conferma il voto</b>. <b>Un solo voto a testa</b>, senza registrazione.";
+  info.innerHTML = "Sono in gara <b>"+N+" proposte</b>. Tocca le proposte che preferisci (puoi ingrandirle): <b>fino a 3</b>, una preferenza per proposta. Poi premi <b>Conferma il voto</b>. Si vota <b>una sola volta</b>, senza registrazione.";
   grid.addEventListener("click",e=>{
     const z=e.target.closest("[data-z]");
     if(z){ openLb(z.dataset.z); return; }
     const c=e.target.closest(".card"); if(!c) return;
-    selected=c.dataset.id;
-    document.querySelectorAll(".card").forEach(x=>x.classList.toggle("sel",x===c));
-    btn.disabled=false; hint.textContent="Hai scelto la proposta "+(+selected);
+    const id=c.dataset.id, k=selected.indexOf(id);
+    if(k>=0) selected.splice(k,1);
+    else if(selected.length>=MAX){alert("Puoi scegliere al massimo 3 proposte. Togli una spunta per cambiarla."); return}
+    else selected.push(id);
+    c.classList.toggle("sel",k<0);
+    btn.disabled=!selected.length;
+    hint.textContent=selected.length?`Scelte ${selected.length} su ${MAX}: `+selected.map(x=>+x).join(", "):"Tocca fino a 3 proposte";
   });
   btn.addEventListener("click",vote);
 }
 
 async function vote(){
-  if(!selected||myVote()) return;
-  if(!confirm("Confermi il voto per la proposta "+(+selected)+"?\nNon potrai cambiarlo.")) return;
+  if(!selected.length||myVote()) return;
+  if(!confirm("Confermi il voto per "+(selected.length>1?"le proposte ":"la proposta ")+selected.map(x=>+x).join(", ")+"?\nNon potrai cambiarlo.")) return;
   btn.disabled=true; btn.textContent="Invio…";
   try{
-    const r=await fetch(`${API}/hit/${NS}/p${selected}`);
-    if(!r.ok) throw 0;
-    localStorage.setItem(KEY,selected);
-    document.cookie=`${KEY}=${selected};max-age=31536000;path=/;SameSite=Lax`;
+    const rs=await Promise.all(selected.map(id=>fetch(`${API}/hit/${NS}/p${id}`)));
+    if(rs.some(r=>!r.ok)) throw 0;
+    const val=selected.join("-");
+    localStorage.setItem(KEY,val);
+    document.cookie=`${KEY}=${val};max-age=31536000;path=/;SameSite=Lax`;
     lock(selected,true);
   }catch(e){
     btn.disabled=false; btn.textContent="Conferma il voto";
@@ -128,10 +133,10 @@ async function vote(){
 
 function lock(v,justNow){
   document.body.classList.add("locked");
-  document.querySelectorAll(".card").forEach(c=>{c.classList.remove("sel");c.classList.toggle("mine",c.dataset.id===v)});
+  document.querySelectorAll(".card").forEach(c=>{c.classList.remove("sel");c.classList.toggle("mine",v.includes(c.dataset.id))});
   grid.onclick=e=>{const z=e.target.closest("[data-z]"); if(z) openLb(z.dataset.z)};
   info.className="msg ok";
-  info.innerHTML = (justNow?"<b>Grazie, voto registrato!</b> ":"<b>Hai già votato.</b> ")+"La tua scelta: <b>proposta "+(+v)+"</b> (evidenziata in verde). I risultati verranno comunicati nel gruppo.";
+  info.innerHTML = (justNow?"<b>Grazie, voto registrato!</b> ":"<b>Hai già votato.</b> ")+"Le tue scelte: <b>"+v.map(x=>+x).join(", ")+"</b> (evidenziate in verde). I risultati verranno comunicati nel gruppo.";
   dock.style.display="none";
 }
 
